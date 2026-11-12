@@ -2593,8 +2593,12 @@ return { ...a, elementos: final, elementosExtra: newElsExtra };
   }
 
   // Al desmarcar la instalación también se cae el detallado (no puede quedar detallado sin instalar).
-  const desmarcar = idx => updateObra(obra.id, o => ({ ...o, pisos: o.pisos.map(p => p.id !== piso.id ? p : { ...p, aptos: p.aptos.map(a => a.id !== apto.id ? a : { ...a, elementos: a.elementos.map((el, i) => i !== idx ? el : { ...el, completado: false, instaladorId: null, fecha: null, yaPagado: false, detCompletado: false, detId: null, detFecha: null, detYaPagado: false }) }) }) }));
-  const desmarcarDet = idx => updateObra(obra.id, o => ({ ...o, pisos: o.pisos.map(p => p.id !== piso.id ? p : { ...p, aptos: p.aptos.map(a => a.id !== apto.id ? a : { ...a, elementos: a.elementos.map((el, i) => i !== idx ? el : { ...el, detCompletado: false, detId: null, detFecha: null, detYaPagado: false }) }) }) }));
+  // Una marca que ya salió en una liquidación cerrada no se puede quitar desde el apto:
+  // la liquidación sigue pagándola y el apto quedaría diciendo que no se hizo.
+  const desmarcar = idx => { if (yaLiquidado(curA.elementos?.[idx]?.elementoId, "inst")) { toast("Esa instalación ya salió en una liquidación cerrada: no se quita desde el apto", "error"); return; }
+    updateObra(obra.id, o => ({ ...o, pisos: o.pisos.map(p => p.id !== piso.id ? p : { ...p, aptos: p.aptos.map(a => a.id !== apto.id ? a : { ...a, elementos: a.elementos.map((el, i) => i !== idx ? el : { ...el, completado: false, instaladorId: null, fecha: null, yaPagado: false, detCompletado: false, detId: null, detFecha: null, detYaPagado: false }) }) }) })); }
+  const desmarcarDet = idx => { if (yaLiquidado(curA.elementos?.[idx]?.elementoId, "det")) { toast("Ese detallado ya salió en una liquidación cerrada: no se quita desde el apto", "error"); return; }
+    updateObra(obra.id, o => ({ ...o, pisos: o.pisos.map(p => p.id !== piso.id ? p : { ...p, aptos: p.aptos.map(a => a.id !== apto.id ? a : { ...a, elementos: a.elementos.map((el, i) => i !== idx ? el : { ...el, detCompletado: false, detId: null, detFecha: null, detYaPagado: false }) }) }) })); }
 
   // Quitar una tipología extra del apto (con sus elementos), solo si no hay nada marcado en ella
   function quitarTipExtra(tipId) {
