@@ -3334,18 +3334,40 @@ const llaveMarca = r => `${r.refObra}|${r.refApto}|${r.refLista}|${r.refElem}|${
 // Lo que queda ciego se devuelve como la LISTA DE CORTES, no como un conteo de filas:
 // "3649 filas" es todo el histórico junto, no se puede revisar y en dos días es paisaje.
 // La lista de cortes sí es finita y se puede mirar uno por uno si hace falta.
+// Los cortes viejos (sin identificadores) igual traen obra, apto y elemento por NOMBRE.
+// Con eso se arma un segundo tope: si el 1–14 de septiembre ya pagó "Amantina · 916 ·
+// Closet alc 3", un corte nuevo no lo vuelve a cobrar. Pasó: Amantina 913/916 y
+// Aire Campestre 1305A se pagaron dos veces porque el primer pago no tenía referencias.
+const normNom = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLowerCase().replace(/\s+/g, " ").trim();
+const tipoDeFila = r => r.refTipo
+  || (/^\[detallado\]/i.test(r.el || "") ? "det" : /^\[adicional\]/i.test(r.el || "") ? "ad" : "inst");
+const llaveNombre = (obra, apto, el, tipo) =>
+  `${normNom(obra)}|${normNom(apto).replace(/\s/g, "")}|${normNom(el).replace(/^\[(detallado|adicional)\]\s*/, "")}|${tipo}`;
+
 function pagadoPorMarca(liqs, salvoCorte) {
   const m = new Map();
+  const porNombre = new Map();                            // solo filas viejas, sin identificadores
   const ciegos = new Set();
+  // Una liquidación guardada dos veces (doble clic) no es un pago doble: se cuenta una vez.
+  const vistas = new Set();
   (liqs || []).forEach(l => {
     if (salvoCorte && l.corte === salvoCorte) return;    // el corte que se está armando no se topa a sí mismo
+    const firma = `${l.inst_id}|${l.corte}`;
+    if (vistas.has(firma)) return;
+    vistas.add(firma);
     (l.rows || []).forEach(r => {
       if (r.adj) return;                                  // pasajes, bonificación, préstamos: no son marcas
-      if (!r.refApto) { ciegos.add(l.corte); return; }
+      if (!r.refApto) {
+        ciegos.add(l.corte);
+        const k = llaveNombre(r.obra, r.apto, r.el, tipoDeFila(r));
+        porNombre.set(k, (porNombre.get(k) || 0) + (Number(r.cant) || 0));
+        return;
+      }
       m.set(llaveMarca(r), (m.get(llaveMarca(r)) || 0) + (Number(r.cant) || 0));
     });
   });
-  return { tope: m, ciegos: [...ciegos] };
+  return { tope: m, topeNombre: porNombre, ciegos: [...ciegos] };
 }
 
 // ── LIQUIDACIÓN ───────────────────────────────────────────
@@ -3401,6 +3423,15 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
     // Copia del tope para esta pasada: cada unidad ya pagada se puede descontar una
     // sola vez, aunque la marca haya quedado repartida en varias filas del apto.
     const porCobrar = new Map(pagado.tope);
+    const porCobrarNom = new Map(pagado.topeNombre);
+    // El tope por nombre solo se usa si el nombre del apto es único en la obra: un
+    // "mucamas" repetido en varios pisos no se puede distinguir por nombre.
+    const aptoUnico = new Map();
+    obras.forEach(o => {
+      const c = new Map();
+      o.pisos?.forEach(p => p.aptos?.forEach(a => { const k = normNom(a.nombre).replace(/\s/g, ""); c.set(k, (c.get(k) || 0) + 1); }));
+      aptoUnico.set(o.id, c);
+    });
     // Cada fila guarda de dónde salió: obra, piso, apto, en cuál lista del apto y en
     // qué posición, más el elemento. Sin esto, una fila solo dice "Apto 913 · Closet
     // alc 3" y para desmarcarla habría que adivinar por nombre — y un apto puede
@@ -3410,13 +3441,26 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
                     refLista: esExtra ? "ex" : "el", refIdx: i, refElem: el.elementoId };
       // Cuánto de esta marca queda por cobrar después de descontar lo ya pagado.
       // Devuelve 0 cuando todo eso ya se pagó: ahí la fila no se arma siquiera.
-      const cobrable = (tipo, cant) => {
+      const cobrable = (tipo, cant, nombreEl) => {
+        let queda = cant;
         const k = llaveMarca({ ...ref, refTipo: tipo });
         const saldo = porCobrar.get(k);
-        if (!saldo || saldo <= 0) return cant;
-        const tapa = Math.min(cant, saldo);
-        porCobrar.set(k, saldo - tapa);
-        return cant - tapa;
+        if (saldo > 0) {
+          const tapa = Math.min(queda, saldo);
+          porCobrar.set(k, saldo - tapa);
+          queda -= tapa;
+        }
+        // Segundo tope: lo pagado en cortes viejos, por nombre.
+        if (queda > 0 && nombreEl && (aptoUnico.get(o.id)?.get(normNom(a.nombre).replace(/\s/g, "")) || 0) === 1) {
+          const kn = llaveNombre(o.nombre, a.nombre, nombreEl, tipo);
+          const sn = porCobrarNom.get(kn);
+          if (sn > 0) {
+            const tapa = Math.min(queda, sn);
+            porCobrarNom.set(kn, sn - tapa);
+            queda -= tapa;
+          }
+        }
+        return queda;
       };
       // Entra si la marca cae en este corte, o si cayó en el anterior y allá no se pagó.
       const entra = (fecha, tipo) => {
@@ -3436,7 +3480,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
         // van en cero porque el detallado de la puerta ya está en el elemento principal.
         // Incluirlas sería una lista eterna de ceros en la liquidación.
         const cantD = el.cantidad || 1;
-        const nD = cobrable("det", cantD);
+        const nD = cobrable("det", cantD, elemD?.nombre);
         if (precioD > 0 && nD > 0) {
           rows.push({ ...ref, refTipo: "det", arrastrada: eDet.arrastrada, obra: o.nombre, apto: a.nombre, el: `[Detallado] ${elemD?.nombre || el.elementoId}`, actividad: "Detallado",
             cant: nD, yaPago: cantD - nD, precio: precioD, fecha: el.detFecha, adj: false, apr: true });
@@ -3449,7 +3493,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
         if (el.esAdicional) {
           if (el.responsable === "obra" && !String(el.memorando || "").trim()) return;   // sin memorando no se paga
           const cantA = el.cantidad || 1;
-          const nA = cobrable("ad", cantA);
+          const nA = cobrable("ad", cantA, el.descripcion);
           if (nA <= 0) return;                                                            // ese adicional ya se pagó
           rows.push({ ...ref, refTipo: "ad", arrastrada: eIns.arrastrada, obra: o.nombre, apto: a.nombre, el: `[Adicional] ${el.descripcion}`, responsable: el.responsable || null, memorando: el.memorando || null, cant: nA, yaPago: cantA - nA, precio: el.valorUnitario || 0, fecha: el.fecha, adj: false, apr: true });
           return;
@@ -3457,7 +3501,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
         const elem = elems.find(e => e.id === el.elementoId);
         const tip = esExtra ? el.tipologiaId : (el.tipologiaId || a.tipologia);
         const cantI = el.cantidad || 1;
-        const nI = cobrable("inst", cantI);
+        const nI = cobrable("inst", cantI, elem?.nombre);
         if (nI <= 0) return;                                                              // esas unidades ya se pagaron
         rows.push({ ...ref, refTipo: "inst", arrastrada: eIns.arrastrada, obra: o.nombre, apto: a.nombre, el: elem?.nombre, actividad: "Instalación", cant: nI, yaPago: cantI - nI, precio: getPrecio(el.elementoId, o.id, corte.label, a.id, tip), fecha: el.fecha, adj: false, apr: true });
       }
@@ -3492,7 +3536,18 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
     return { bruto, ret, sub, pas, bon, dia, total: sub + pas + bon + dia, pendAdj, rows: [...rows, ...filasDias] };
   }
 
+  // Candado del botón "Cerrar corte". El 28/8/2026 la liquidación de un instalador quedó
+  // guardada TRES veces: dos clics seguidos (1:15:10 y 1:15:11) y otro cierre desde otro
+  // equipo seis minutos después, que todavía mostraba el corte abierto. Cada cierre crea
+  // un id nuevo, así que la base no lo frenaba.
+  const cerrando = useRef(new Set());
   async function cerrar(inst) {
+    if (cerrando.current.has(inst.id)) return;          // ya hay un cierre en curso para esta persona
+    cerrando.current.add(inst.id);
+    try { await cerrarUnaVez(inst); } finally { cerrando.current.delete(inst.id); }
+  }
+
+  async function cerrarUnaVez(inst) {
     // Cerrar un corte antes de que termine la quincena congela la foto ese día: todo lo
     // que se marque después queda por fuera y no vuelve a entrar hasta reabrir. Pasó con
     // un corte cerrado el día 1 que se quedó trece días sin recibir nada.
@@ -3502,6 +3557,20 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
       `Si lo cierras hoy, lo que ${inst.nombre} marque de aquí al final de la quincena NO entra en esta liquidación ` +
       `hasta que la reabras.\n\n¿Cerrarlo de todas formas?`)) return;
     // pendAdj no se destructura: es estado de UI, no columna.
+    // Antes de guardar se pregunta a la base, no a la pantalla: otro equipo pudo haberlo
+    // cerrado mientras esta pantalla seguía mostrando el corte abierto.
+    try {
+      const q = `inst_id=eq.${encodeURIComponent(inst.id)}&corte=eq.${encodeURIComponent(corte.label)}`;
+      const ya = await (await fetch(`${SUPA_URL}/rest/v1/liquidaciones?select=*&${q}`, { headers: H() })).json();
+      if (Array.isArray(ya) && ya.length) {
+        setLiqs(x => x.some(l => l.id === ya[0].id) ? x : [...x, mapLiq(ya[0])]);
+        toast(`El corte ${corte.label} de ${inst.nombre} ya estaba cerrado (por ${ya[0].cerrado_por || "otra persona"}). No se guardó otra vez.`, "error");
+        return;
+      }
+    } catch {
+      toast("No se pudo confirmar con la base si el corte ya estaba cerrado. Intenta de nuevo.", "error");
+      return;
+    }
     const { rows, bruto, ret, sub, pas, bon, dia, total } = resumen(inst.id);
     const l = {
       id: `l${Date.now()}${inst.id}`,
