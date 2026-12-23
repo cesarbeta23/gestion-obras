@@ -1855,11 +1855,12 @@ const [dupPrecios, setDupPrecios] = useState({});
           <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: C.bk }}>{obra.nombre}</h2>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: C.g5 }}>{obra.direccion}</p>
         </div>
-        {misTomados.length > 0 && <>
+        {misHabilitados.length > 0 && <>
           <div style={{ fontSize: 12, fontWeight: 700, color: C.g5, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 10 }}>Mis apartamentos</div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(130px,1fr))", gap: 10, marginBottom: 24 }}>
-            {misTomados.map(a => {
+            {misHabilitados.map(a => {
               const av = avanceApto(a); const tip = tips.find(t => t.id === a.tipologia);
+              const esMio = misTomados.includes(a);
               return <div key={a.id} onClick={() => goApto(a, cur.pisos?.find(p => p.id === a.pisoId))} style={{ ...card, cursor: "pointer" }} onMouseEnter={e => e.currentTarget.style.borderColor = C.or} onMouseLeave={e => e.currentTarget.style.borderColor = C.g2}>
                 <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{a.nombre}</div>
                 {tip && <div style={{ fontSize: 11, color: C.g5, marginBottom: 6 }}>{tip.nombre}</div>}
@@ -1870,7 +1871,9 @@ const [dupPrecios, setDupPrecios] = useState({});
                   {av}%
                   {detListo(a, obra.id) && <span title="Detallado terminado" style={{ color: C.gnD, fontWeight: 800 }}>✓</span>}
                 </div>
-                <button onClick={e => { e.stopPropagation(); liberar(a.pisoId, a.id); }} style={{ ...bdg("red"), cursor: "pointer", fontSize: 10, width: "100%", textAlign: "center" }}>Liberar</button>
+                {esMio
+                  ? <button onClick={e => { e.stopPropagation(); liberar(a.pisoId, a.id); }} style={{ ...bdg("red"), cursor: "pointer", fontSize: 10, width: "100%", textAlign: "center" }}>Liberar</button>
+                  : <div style={{ fontSize: 10, color: C.am, textAlign: "center" }}>Habilitado</div>}
               </div>;
             })}
           </div>
