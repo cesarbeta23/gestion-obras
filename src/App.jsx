@@ -1844,15 +1844,6 @@ const [dupPrecios, setDupPrecios] = useState({});
     const misHabilitados = todosAptos.filter(a => aptosHab.includes(a.id));
     // Tomados = habilitados donde el instalador es este usuario
     const misTomados = misHabilitados.filter(a => (a.instaladoresAsignados || (a.instaladorAsignado ? [a.instaladorAsignado] : [])).includes(user.id));
-const disponibles = misHabilitados.filter(a => {
-  const asignados = a.instaladoresAsignados || (a.instaladorAsignado ? [a.instaladorAsignado] : []);
-  return asignados.length === 0 && a.tipologia;
-});
-
-    const tomar = (pisoId, aptoId) => {
-      updateObra(cur.id, o => ({ ...o, pisos: o.pisos.map(p => p.id !== pisoId ? p : { ...p, aptos: p.aptos.map(a => a.id !== aptoId ? a : { ...a, instaladorAsignado: user.id }) }) }));
-      toast("Apartamento tomado", "ok");
-    };
     const liberar = (pisoId, aptoId) => {
       updateObra(cur.id, o => ({ ...o, pisos: o.pisos.map(p => p.id !== pisoId ? p : { ...p, aptos: p.aptos.map(a => a.id !== aptoId ? a : { ...a, instaladorAsignado: null }) }) }));
       toast("Apartamento liberado", "ok");
@@ -1880,19 +1871,6 @@ const disponibles = misHabilitados.filter(a => {
                   {detListo(a, obra.id) && <span title="Detallado terminado" style={{ color: C.gnD, fontWeight: 800 }}>✓</span>}
                 </div>
                 <button onClick={e => { e.stopPropagation(); liberar(a.pisoId, a.id); }} style={{ ...bdg("red"), cursor: "pointer", fontSize: 10, width: "100%", textAlign: "center" }}>Liberar</button>
-              </div>;
-            })}
-          </div>
-        </>}
-        {disponibles.length > 0 && <>
-          <div style={{ fontSize: 12, fontWeight: 700, color: C.g5, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 10 }}>Aptos habilitados disponibles</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(130px,1fr))", gap: 10, marginBottom: 24 }}>
-            {disponibles.map(a => {
-              const tip = tips.find(t => t.id === a.tipologia);
-              return <div key={a.id} style={{ ...card, background: C.orL, border: `1px dashed ${C.or}` }}>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4, color: C.orD }}>{a.nombre}</div>
-                {tip && <div style={{ fontSize: 11, color: C.g5, marginBottom: 8 }}>{tip.nombre}</div>}
-                <button onClick={() => tomar(a.pisoId, a.id)} style={{ ...bV.primary, width: "100%", fontSize: 11, padding: "6px", borderRadius: 6, cursor: "pointer", fontFamily: "system-ui" }}>Tomar apto</button>
               </div>;
             })}
           </div>
