@@ -217,6 +217,14 @@ function pendienteAnticipo(movs, uid, corteLabel) {
   return dados - descontados;
 }
 
+// Anticipo ENTREGADO dentro de un corte (tipo 'anticipo' con ese corte). Se le paga
+// junto con la quincena, así que suma al valor a pagar de ese corte, y se le empieza
+// a descontar desde el corte siguiente (pendienteAnticipo ya lo excluye del mismo).
+function anticipoEntregado(movs, uid, corteLabel) {
+  return (movs || []).filter(m => m.usuario_id === uid && m.tipo === "anticipo" && m.corte === corteLabel)
+    .reduce((s, m) => s + Number(m.valor || 0), 0);
+}
+
 // Las filas de ajuste (pasajes, bonificación, día laborado) no causan retenido:
 // el 10% se le saca a lo que se hizo en la obra, no a lo que se le reconoce aparte.
 const esAdjRow = r => !!r.adj || r.el === "Día laborado";
@@ -3824,8 +3832,9 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
     // "otros" se lee en vivo de los ajustes, no de la foto del corte: así se puede
     // digitar antes o después de cerrar y el pago siempre queda con el valor bueno.
     const ajI = ajusteDe(users, inst.id, corte.label);
-    const res = { ...base, abono, antic, anticPend, otros: ajI.otros, otrosNota: ajI.otrosNota,
-                  neto: Number(base.total || 0) - abono - antic + ajI.otros };
+    const entregado = anticipoEntregado(movAnt, inst.id, corte.label);
+    const res = { ...base, abono, antic, anticPend, otros: ajI.otros, otrosNota: ajI.otrosNota, entregado,
+                  neto: Number(base.total || 0) - abono - antic + ajI.otros + entregado };
     // Un corte cerrado es una foto. Si después del cierre se siguió marcando en las obras,
     // esa plata no está en la foto y nadie se entera: la pantalla se ve igual de normal.
     // Acá se recalcula en vivo y se compara, para poder avisarlo.
@@ -3846,7 +3855,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
   // AND: instalador Y obra. "" = sin filtrar.
   // Por defecto solo salen los que tienen algo en el corte: con 30 instaladores en
   // pantalla el proceso se vuelve dispendioso. El interruptor deja ver a todos.
-  const tieneCorte = d => d.rows.length > 0 || d.cerr || d.res.pas > 0 || d.res.bon > 0 || d.res.dia > 0;
+  const tieneCorte = d => d.rows.length > 0 || d.cerr || d.res.pas > 0 || d.res.bon > 0 || d.res.dia > 0 || d.res.otros > 0 || d.res.entregado > 0;
 
   // Estado del corte completo. Quien no tiene nada marcado no cuenta: el que preocupa
   // es el que trabajó y quedó sin cerrar, porque ese no sale en el informe de pagos
@@ -3969,7 +3978,8 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
       ...(res.bon > 0 ? [["Bonificación", fmt(res.bon)]] : []),
       ...lineasDias(rows).map(([l, v]) => [l, fmt(v)]),
       ...(res.otros ? [[`Otros cortes${res.otrosNota ? ` · ${res.otrosNota}` : ""}`, fmt(res.otros)]] : []),
-      ...((res.abono > 0 || res.otros)
+      ...(res.entregado > 0 ? [["Anticipo entregado", fmt(res.entregado)]] : []),
+      ...((res.abono > 0 || res.otros || res.entregado > 0)
         ? [["Total del corte", fmt(res.total)],
            ...(res.abono > 0 ? [["Abono a préstamo", `- ${fmt(res.abono)}`]] : []),
            ...(res.antic > 0 ? [["Anticipo a corte", `- ${fmt(res.antic)}`]] : []),
@@ -4038,7 +4048,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
             <tbody>{expM.rows.filter(r => !r.adj).map((r, i) => <tr key={i} style={{ background: i % 2 === 0 ? "transparent" : C.g0 }}><td style={{ padding: "5px 8px" }}>{r.obra}</td><td style={{ padding: "5px 8px" }}>{r.apto}</td><td style={{ padding: "5px 8px" }}>{r.el}{r.desc && <span style={{ color: "#8E8E93", fontStyle: "italic" }}> — {r.desc}</span>}</td><td style={{ padding: "5px 8px", textAlign: "center" }}>{r.cant}</td><td style={{ padding: "5px 8px", textAlign: "right" }}>{fmt(r.precio)}</td><td style={{ padding: "5px 8px", textAlign: "right", fontWeight: 700 }}>{fmt(r.precio * r.cant)}</td><td style={{ padding: "5px 8px" }}>{r.fecha}</td></tr>)}</tbody>
           </table>
           <div style={{ background: C.g0, borderRadius: 8, padding: "12px 16px" }}>
-            {[["Total bruto", expM.res.bruto], ["Retención 10%", -expM.res.ret], ["Subtotal", expM.res.sub], expM.res.pas > 0 ? ["Pasajes", expM.res.pas] : null, expM.res.bon > 0 ? ["Bonificación", expM.res.bon] : null, ...lineasDias(expM.rows), ...(expM.res.otros ? [[`Otros cortes${expM.res.otrosNota ? ` · ${expM.res.otrosNota}` : ""}`, expM.res.otros]] : []), ...((expM.res.abono > 0 || expM.res.antic > 0 || expM.res.otros) ? [["Total del corte", expM.res.total], ...(expM.res.abono > 0 ? [["Abono a préstamo", -expM.res.abono]] : []), ...(expM.res.antic > 0 ? [["Anticipo a corte", -expM.res.antic]] : []), ["Valor a pagar", expM.res.neto]] : [["Total a pagar", expM.res.total]])].filter(Boolean).map(([l, v], i, a) => (
+            {[["Total bruto", expM.res.bruto], ["Retención 10%", -expM.res.ret], ["Subtotal", expM.res.sub], expM.res.pas > 0 ? ["Pasajes", expM.res.pas] : null, expM.res.bon > 0 ? ["Bonificación", expM.res.bon] : null, ...lineasDias(expM.rows), ...(expM.res.otros ? [[`Otros cortes${expM.res.otrosNota ? ` · ${expM.res.otrosNota}` : ""}`, expM.res.otros]] : []), ...(expM.res.entregado > 0 ? [["Anticipo entregado", expM.res.entregado]] : []), ...((expM.res.abono > 0 || expM.res.antic > 0 || expM.res.otros || expM.res.entregado > 0) ? [["Total del corte", expM.res.total], ...(expM.res.abono > 0 ? [["Abono a préstamo", -expM.res.abono]] : []), ...(expM.res.antic > 0 ? [["Anticipo a corte", -expM.res.antic]] : []), ["Valor a pagar", expM.res.neto]] : [["Total a pagar", expM.res.total]])].filter(Boolean).map(([l, v], i, a) => (
               <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderBottom: i < a.length - 1 ? `1px solid ${C.g2}` : "none", fontWeight: i === a.length - 1 ? 700 : 400, fontSize: i === a.length - 1 ? 16 : 13, color: i === a.length - 1 ? C.gnD : C.bk, marginTop: i === a.length - 1 ? 6 : 0 }}><span>{l}</span><span>{v < 0 ? `— ${fmt(Math.abs(v))}` : fmt(v)}</span></div>
             ))}
           </div>
@@ -4239,7 +4249,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
                 </div>
               )}
               {rows.length > 0 && <div style={{ background: C.g0, borderRadius: 8, padding: "10px 14px", fontSize: 13, marginBottom: 12 }}>
-                {[[["Total bruto", res.bruto]], [["Retención 10%", -res.ret]], [["Subtotal", res.sub]], res.pas > 0 ? [["Pasajes", res.pas]] : [], res.bon > 0 ? [["Bonificación", res.bon]] : [], lineasDias(rows), res.otros ? [[`Otros cortes${res.otrosNota ? ` · ${res.otrosNota}` : ""}`, res.otros]] : [], res.abono > 0 ? [["Abono a préstamo", -res.abono]] : [], res.antic > 0 ? [["Anticipo a corte", -res.antic]] : []].flat().filter(Boolean).map(([l, v]) => (
+                {[[["Total bruto", res.bruto]], [["Retención 10%", -res.ret]], [["Subtotal", res.sub]], res.pas > 0 ? [["Pasajes", res.pas]] : [], res.bon > 0 ? [["Bonificación", res.bon]] : [], lineasDias(rows), res.otros ? [[`Otros cortes${res.otrosNota ? ` · ${res.otrosNota}` : ""}`, res.otros]] : [], res.entregado > 0 ? [["Anticipo entregado", res.entregado]] : [], res.abono > 0 ? [["Abono a préstamo", -res.abono]] : [], res.antic > 0 ? [["Anticipo a corte", -res.antic]] : []].flat().filter(Boolean).map(([l, v]) => (
                   <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderBottom: `1px solid ${C.g2}` }}><span style={{ color: C.g5 }}>{l}</span><span style={{ fontWeight: 500 }}>{v < 0 ? `— ${fmt(Math.abs(v))}` : fmt(v)}</span></div>
                 ))}
                 <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 0 0", fontWeight: 700, fontSize: 16, color: C.gnD }}><span>Total a pagar</span><span>{fmt(res.neto ?? res.total)}</span></div>
@@ -4327,7 +4337,10 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
                 const anticD = anticipoDelCorte(inst.id);
                 const anticP = anticipoPendiente(inst.id) - anticD;   // lo que quedaría pendiente
                 const pagado = cerr.estado === "pagado";
-                const neto = Number(cerr.total || 0) - abonado - anticD;
+                // Otros cortes y anticipo entregado en este corte también van al pago.
+                const otrosB = ajusteDe(users, inst.id, corte.label).otros;
+                const entregadoB = anticipoEntregado(movAnt, inst.id, corte.label);
+                const neto = Number(cerr.total || 0) - abonado - anticD + otrosB + entregadoB;
                 // El recuadro es para el préstamo y el anticipo. Si no debe nada ni tiene
                 // anticipo, sobra: el estado ya lo dice el badge de arriba y el botón de
                 // pago vive abajo. Antes repetía "pendiente de pago" y el mismo monto.
@@ -4346,7 +4359,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
 
                     {/* El desglose solo tiene sentido si hay algo que descontar. Sin abono,
                         las tres líneas repiten el mismo número que ya está en el resumen. */}
-                    {(abonado > 0 || anticD > 0) && (
+                    {(abonado > 0 || anticD > 0 || otrosB > 0 || entregadoB > 0) && (
                       <div style={{ display: "grid", gap: 3, fontSize: 13, maxWidth: 420, marginLeft: "auto" }}>
                         <div style={{ display: "flex", justifyContent: "space-between" }}>
                           <span style={{ color: C.g5 }}>Total a pagar</span><strong>{fmt(cerr.total)}</strong>
@@ -4359,6 +4372,16 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
                         {anticD > 0 && (
                           <div style={{ display: "flex", justifyContent: "space-between", color: C.rd }}>
                             <span>Anticipo a corte</span><strong>− {fmt(anticD)}</strong>
+                          </div>
+                        )}
+                        {otrosB > 0 && (
+                          <div style={{ display: "flex", justifyContent: "space-between", color: C.or }}>
+                            <span>Otros cortes</span><strong>+ {fmt(otrosB)}</strong>
+                          </div>
+                        )}
+                        {entregadoB > 0 && (
+                          <div style={{ display: "flex", justifyContent: "space-between", color: C.or }}>
+                            <span>Anticipo entregado</span><strong>+ {fmt(entregadoB)}</strong>
                           </div>
                         )}
                         <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px solid ${C.g2}`, paddingTop: 3, fontWeight: 800 }}>
@@ -4817,13 +4840,15 @@ function Reportes({ obras, elems, users, user, getPrecio, avanceObra, liqs = [],
         .filter(m => m.usuario_id === l.inst_id && m.tipo === "descuento" && m.corte === label)
         .reduce((x, m) => x + Number(m.valor || 0), 0);
       const ajo = ajusteDe(users, l.inst_id, label);
+      // Anticipo entregado dentro de este corte: se le paga con la quincena.
+      const entregado = anticipoEntregado(movAnt, l.inst_id, label);
       return {
         id: l.id, inst: l.inst_nombre || "—", cedula: l.inst_cedula || "",
         obras: obrasDeEl, causado: Number(l.bruto || 0), ret: Number(l.ret || 0),
         sub: Number(l.sub || 0), pas: Number(l.pas || 0), bon: Number(l.bon || 0),
         dias, total: Number(l.total || 0),
-        abono, antic, otros: ajo.otros, otrosNota: ajo.otrosNota,
-        neto: Number(l.total || 0) - abono - antic + ajo.otros,
+        abono, antic, otros: ajo.otros, otrosNota: ajo.otrosNota, entregado,
+        neto: Number(l.total || 0) - abono - antic + ajo.otros + entregado,
       };
     // Alfabético por instalador: así se lee igual en pantalla, en el PDF y en el Excel,
     // y cuadra con cualquier lista de pago ordenada por nombre.
@@ -4833,7 +4858,7 @@ function Reportes({ obras, elems, users, user, getPrecio, avanceObra, liqs = [],
       filas,
       tot: { causado: suma("causado"), ret: suma("ret"), sub: suma("sub"), pas: suma("pas"), bon: suma("bon"),
              dias: suma("dias"), total: suma("total"), abono: suma("abono"), antic: suma("antic"),
-             otros: suma("otros"), neto: suma("neto") },
+             otros: suma("otros"), entregado: suma("entregado"), neto: suma("neto") },
     };
   }
 
@@ -4983,7 +5008,8 @@ function Reportes({ obras, elems, users, user, getPrecio, avanceObra, liqs = [],
       ...(res.bon > 0 ? [["Bonificación", fmt(res.bon)]] : []),
       ...lineasDias(rows).map(([l, v]) => [l, fmt(v)]),
       ...(res.otros ? [[`Otros cortes${res.otrosNota ? ` · ${res.otrosNota}` : ""}`, fmt(res.otros)]] : []),
-      ...((res.abono > 0 || res.otros)
+      ...(res.entregado > 0 ? [["Anticipo entregado", fmt(res.entregado)]] : []),
+      ...((res.abono > 0 || res.otros || res.entregado > 0)
         ? [["Total del corte", fmt(res.total)],
            ...(res.abono > 0 ? [["Abono a préstamo", `- ${fmt(res.abono)}`]] : []),
            ...(res.antic > 0 ? [["Anticipo a corte", `- ${fmt(res.antic)}`]] : []),
@@ -5462,17 +5488,17 @@ function Reportes({ obras, elems, users, user, getPrecio, avanceObra, liqs = [],
             {label && porInst && (
               <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
                 <Btn onClick={() => pdfTabla("Pagos del corte por instalador", label,
-                  ["Instalador", "Obras", "Causado", "Retenido 10%", "Subtotal", "Pasajes", "Bonif.", "Días", "Total corte", "Abono préstamo", "Anticipo", "Otros cortes", "Neto a pagar"],
-                  [...fInst.map(f => [f.inst, f.obras.join(", ") || "—", fmt(f.causado), `−${fmt(f.ret)}`, fmt(f.sub), f.pas ? `+${fmt(f.pas)}` : "—", f.bon ? `+${fmt(f.bon)}` : "—", f.dias ? `+${fmt(f.dias)}` : "—", fmt(f.total), f.abono ? `−${fmt(f.abono)}` : "—", f.antic ? `−${fmt(f.antic)}` : "—", f.otros ? `+${fmt(f.otros)}` : "—", fmt(f.neto)]),
-                   ["TOTALES", "", fmt(tInst.causado), `−${fmt(tInst.ret)}`, fmt(tInst.sub), `+${fmt(tInst.pas)}`, `+${fmt(tInst.bon)}`, `+${fmt(tInst.dias)}`, fmt(tInst.total), `−${fmt(tInst.abono)}`, `−${fmt(tInst.antic)}`, `+${fmt(tInst.otros)}`, fmt(tInst.neto)]],
+                  ["Instalador", "Obras", "Causado", "Retenido 10%", "Subtotal", "Pasajes", "Bonif.", "Días", "Total corte", "Abono préstamo", "Anticipo", "Otros cortes", "Anticipo entregado", "Neto a pagar"],
+                  [...fInst.map(f => [f.inst, f.obras.join(", ") || "—", fmt(f.causado), `−${fmt(f.ret)}`, fmt(f.sub), f.pas ? `+${fmt(f.pas)}` : "—", f.bon ? `+${fmt(f.bon)}` : "—", f.dias ? `+${fmt(f.dias)}` : "—", fmt(f.total), f.abono ? `−${fmt(f.abono)}` : "—", f.antic ? `−${fmt(f.antic)}` : "—", f.otros ? `+${fmt(f.otros)}` : "—", f.entregado ? `+${fmt(f.entregado)}` : "—", fmt(f.neto)]),
+                   ["TOTALES", "", fmt(tInst.causado), `−${fmt(tInst.ret)}`, fmt(tInst.sub), `+${fmt(tInst.pas)}`, `+${fmt(tInst.bon)}`, `+${fmt(tInst.dias)}`, fmt(tInst.total), `−${fmt(tInst.abono)}`, `−${fmt(tInst.antic)}`, `+${fmt(tInst.otros)}`, `+${fmt(tInst.entregado)}`, fmt(tInst.neto)]],
                   `Pagos corte por instalador ${label}.pdf`,
-                  { 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" }, 7: { halign: "right" }, 8: { halign: "right" }, 9: { halign: "right" }, 10: { halign: "right" }, 11: { halign: "right" }, 12: { halign: "right", fontStyle: "bold" } })}>📄 PDF</Btn>
+                  { 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" }, 7: { halign: "right" }, 8: { halign: "right" }, 9: { halign: "right" }, 10: { halign: "right" }, 11: { halign: "right" }, 12: { halign: "right" }, 13: { halign: "right", fontStyle: "bold" } })}>📄 PDF</Btn>
                 <Btn variant="success" onClick={() => excel("Pagos corte instalador", [
                   [`Pagos del corte por instalador — ${label}`], [`Generado el ${hoyStr()}`], [],
-                  ["Instalador", "Cédula", "Obras", "Causado", "Retenido 10%", "Subtotal", "Pasajes", "Bonificación", "Días", "Total corte", "Abono préstamo", "Anticipo a corte", "Otros cortes", "Concepto otros", "NETO A PAGAR"],
-                  ...fInst.map(f => [f.inst, f.cedula, f.obras.join(", "), f.causado, -f.ret, f.sub, f.pas, f.bon, f.dias, f.total, -f.abono, -f.antic, f.otros, f.otrosNota || "", f.neto]),
-                  [], ["TOTALES", "", "", tInst.causado, -tInst.ret, tInst.sub, tInst.pas, tInst.bon, tInst.dias, tInst.total, -tInst.abono, -tInst.antic, tInst.otros, "", tInst.neto],
-                ], [26, 14, 30, 16, 14, 16, 14, 14, 12, 16, 16, 16, 16, 24, 18], [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14], `Pagos corte por instalador ${label}.xlsx`)}>📊 Excel</Btn>
+                  ["Instalador", "Cédula", "Obras", "Causado", "Retenido 10%", "Subtotal", "Pasajes", "Bonificación", "Días", "Total corte", "Abono préstamo", "Anticipo a corte", "Otros cortes", "Concepto otros", "Anticipo entregado", "NETO A PAGAR"],
+                  ...fInst.map(f => [f.inst, f.cedula, f.obras.join(", "), f.causado, -f.ret, f.sub, f.pas, f.bon, f.dias, f.total, -f.abono, -f.antic, f.otros, f.otrosNota || "", f.entregado, f.neto]),
+                  [], ["TOTALES", "", "", tInst.causado, -tInst.ret, tInst.sub, tInst.pas, tInst.bon, tInst.dias, tInst.total, -tInst.abono, -tInst.antic, tInst.otros, "", tInst.entregado, tInst.neto],
+                ], [26, 14, 30, 16, 14, 16, 14, 14, 12, 16, 16, 16, 16, 24, 16, 18], [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15], `Pagos corte por instalador ${label}.xlsx`)}>📊 Excel</Btn>
               </div>
             )}
             {label && !porInst && obrasCorte.length > 0 && (
@@ -5509,7 +5535,7 @@ function Reportes({ obras, elems, users, user, getPrecio, avanceObra, liqs = [],
               <div style={{ ...card, padding: 0, display: "block", maxWidth: "100%", minWidth: 0, overflowX: "auto", WebkitOverflowScrolling: "touch" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead><tr style={{ background: C.orL }}>
-                    {["Instalador", "Obras", "Causado", "Retenido 10%", "Subtotal", "Pasajes", "Bonif.", "Días", "Total corte", "Abono préstamo", "Anticipo", "Otros cortes", "NETO A PAGAR"].map(h => (
+                    {["Instalador", "Obras", "Causado", "Retenido 10%", "Subtotal", "Pasajes", "Bonif.", "Días", "Total corte", "Abono préstamo", "Anticipo", "Otros cortes", "Anticipo entregado", "NETO A PAGAR"].map(h => (
                       <th key={h} style={{ padding: "7px 10px", textAlign: h === "Instalador" || h === "Obras" ? "left" : "right", fontSize: 10, fontWeight: 700, color: C.orD, textTransform: "uppercase", whiteSpace: "nowrap" }}>{h}</th>
                     ))}
                   </tr></thead>
@@ -5528,10 +5554,11 @@ function Reportes({ obras, elems, users, user, getPrecio, avanceObra, liqs = [],
                         <td style={{ padding: "6px 10px", textAlign: "right", color: f.abono ? C.rd : C.g3 }}>{f.abono ? `−${fmt(f.abono)}` : "—"}</td>
                         <td style={{ padding: "6px 10px", textAlign: "right", color: f.antic ? C.rd : C.g3 }}>{f.antic ? `−${fmt(f.antic)}` : "—"}</td>
                         <td style={{ padding: "6px 10px", textAlign: "right", color: f.otros ? C.or : C.g3 }} title={f.otrosNota || ""}>{f.otros ? `+${fmt(f.otros)}` : "—"}</td>
+                        <td style={{ padding: "6px 10px", textAlign: "right", color: f.entregado ? C.or : C.g3 }}>{f.entregado ? `+${fmt(f.entregado)}` : "—"}</td>
                         <td style={{ padding: "6px 10px", textAlign: "right", fontWeight: 700, color: C.gnD }}>{fmt(f.neto)}</td>
                       </tr>
                     ))}
-                    {fInst.length === 0 && <tr><td colSpan={13} style={{ padding: "14px 10px", color: C.g4, fontSize: 13 }}>Nadie tiene liquidación cerrada en este corte.</td></tr>}
+                    {fInst.length === 0 && <tr><td colSpan={14} style={{ padding: "14px 10px", color: C.g4, fontSize: 13 }}>Nadie tiene liquidación cerrada en este corte.</td></tr>}
                     <tr style={{ background: C.g1, fontWeight: 700 }}>
                       <td colSpan={2} style={{ padding: "8px 10px", textAlign: "right" }}>TOTALES</td>
                       <td style={{ padding: "8px 10px", textAlign: "right" }}>{fmt(tInst.causado)}</td>
@@ -5544,6 +5571,7 @@ function Reportes({ obras, elems, users, user, getPrecio, avanceObra, liqs = [],
                       <td style={{ padding: "8px 10px", textAlign: "right", color: C.rd }}>−{fmt(tInst.abono)}</td>
                       <td style={{ padding: "8px 10px", textAlign: "right", color: C.rd }}>−{fmt(tInst.antic)}</td>
                       <td style={{ padding: "8px 10px", textAlign: "right", color: C.or }}>+{fmt(tInst.otros)}</td>
+                      <td style={{ padding: "8px 10px", textAlign: "right", color: C.or }}>+{fmt(tInst.entregado)}</td>
                       <td style={{ padding: "8px 10px", textAlign: "right", color: C.gnD }}>{fmt(tInst.neto)}</td>
                     </tr>
                   </tbody>
