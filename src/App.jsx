@@ -4143,7 +4143,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 12, color: C.g4, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>Total a pagar</div>
-                  <div style={{ fontSize: 24, fontWeight: 700, color: C.gnD }}>{fmt(res.total)}</div>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: C.gnD }}>{fmt(res.neto ?? res.total)}</div>
                 </div>
               </div>
               {fuera && esOficina(user) && (
@@ -4248,7 +4248,7 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
                   hasta que lo reabras y lo cierres de nuevo.
                 </div>
               )}
-              {rows.length > 0 && <div style={{ background: C.g0, borderRadius: 8, padding: "10px 14px", fontSize: 13, marginBottom: 12 }}>
+              {(rows.length > 0 || res.otros > 0 || res.entregado > 0) && <div style={{ background: C.g0, borderRadius: 8, padding: "10px 14px", fontSize: 13, marginBottom: 12 }}>
                 {[[["Total bruto", res.bruto]], [["Retención 10%", -res.ret]], [["Subtotal", res.sub]], res.pas > 0 ? [["Pasajes", res.pas]] : [], res.bon > 0 ? [["Bonificación", res.bon]] : [], lineasDias(rows), res.otros ? [[`Otros cortes${res.otrosNota ? ` · ${res.otrosNota}` : ""}`, res.otros]] : [], res.entregado > 0 ? [["Anticipo entregado", res.entregado]] : [], res.abono > 0 ? [["Abono a préstamo", -res.abono]] : [], res.antic > 0 ? [["Anticipo a corte", -res.antic]] : []].flat().filter(Boolean).map(([l, v]) => (
                   <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderBottom: `1px solid ${C.g2}` }}><span style={{ color: C.g5 }}>{l}</span><span style={{ fontWeight: 500 }}>{v < 0 ? `— ${fmt(Math.abs(v))}` : fmt(v)}</span></div>
                 ))}
@@ -4452,7 +4452,9 @@ function Liquidacion({ obras, elems, users, setUsers, user, liqs, setLiqs, movPr
                 );
               })()}
 
-              {canExp && rows.length > 0 && <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap", marginTop: 10 }}>
+              {/* Sin filas también se cierra si hay algo que pagar: corte que viene solo del
+                  Excel (Otros cortes) o solo un anticipo entregado. */}
+              {canExp && (rows.length > 0 || res.otros > 0 || res.entregado > 0 || cerr) && <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap", marginTop: 10 }}>
                 <Btn variant="success" onClick={() => setExpM({ tipo: "excel", inst, rows, res, txt: excelTxt(inst, rows, res) })}>Excel</Btn>
                 <Btn variant="primary" onClick={() => setExpM({ tipo: "pdf", inst, rows, res })}>PDF</Btn>
                 {!cerr && esOficina(user) && <Btn variant="amber" onClick={() => cerrar(inst)}>✓ Cerrar corte</Btn>}
