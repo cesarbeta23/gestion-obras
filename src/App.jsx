@@ -1610,6 +1610,16 @@ const [dupTip, setDupTip] = useState(null);
 const [dupPrecios, setDupPrecios] = useState({});
   async function guardarTip() {
     if (!tipForm.nombre) return;
+    // Freno: los campos de precio son angostos y un número pegado a otro no se ve
+    // (ej. 20000 + 10000 = 2000010000). Si algún precio pasa del tope, pedir confirmación.
+    const TOPE_PRECIO = 1000000;
+    const altos = tipForm.eids.flatMap(eid => {
+      const nom = elems.find(e => e.id === eid)?.nombre || eid;
+      return [["Instalación", tipForm.precios?.[eid]], ["Detallado", tipForm.preciosDet?.[eid]]]
+        .filter(([, v]) => v !== "" && v != null && Number(v) > TOPE_PRECIO)
+        .map(([act, v]) => `• ${nom} (${act}): ${fmt(Number(v))}`);
+    });
+    if (altos.length && !window.confirm(`Estos precios se ven demasiado altos:\n\n${altos.join("\n")}\n\n¿Seguro que son correctos?`)) return;
     // Aplica los precios por tipología sobre preciosOverride: setea key tip__<tipId>__<eid>
     // si hay un valor numérico válido; la elimina si el campo quedó vacío (vuelve al precio base/corte).
     const aplicarPrecios = (prev, tipId) => {
